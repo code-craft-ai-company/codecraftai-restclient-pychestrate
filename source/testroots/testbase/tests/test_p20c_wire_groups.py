@@ -21,15 +21,16 @@ from ccai.testbase.properties import run_property
 from ccai.testbase.properties import strategies as st
 
 from ccai.credentials.basecredential import BaseCredential
+from ccai.credentials.basiccredential import BasicCredential
 
-from ccai.errors.exceptions import HttpNotFoundError
+from ccai.errors.exceptions import ConfigurationError, HttpNotFoundError
 
 from ccai.pychestrate.rest.client.pychestraterestclient import PychestrateRestClient
 
 from ccai.pychestrate.rest.client.models.flags import Featureflag, Featureflagcreaterequest
 from ccai.pychestrate.rest.client.models.pods import Poddefinition, Poddefinitioncreaterequest, Podtemplate
 from ccai.pychestrate.rest.client.models.projects import Project, Projectpatchrequest
-from ccai.pychestrate.rest.client.models.rbac import Rbaccheckrequest, Rbacrolebindingcreaterequest
+from ccai.pychestrate.rest.client.models.rbac import Rbaccheckrequest, Rbacrolebinding, Rbacrolebindingcreaterequest
 
 from testbase.testshared.fakesession import FakeSession
 
@@ -79,6 +80,19 @@ class _MtlsCredential(BaseCredential):
         super().__init__(identifier="mtls", categories=["rest"])
         self.client_cert = client_cert
         self.client_key = client_key
+        return
+
+
+class _PasswordAndApiKeyCredential(BaseCredential):
+    """
+        Credential carrying a username/password pair next to a usable API key.
+    """
+
+    def __init__(self, username: str, password: str, api_key: str):
+        super().__init__(identifier="password-and-api-key", categories=["rest"])
+        self.username = username
+        self.password = password
+        self.api_key = api_key
         return
 
 
@@ -157,7 +171,8 @@ def test_pods_create_definition_posts_the_request_model_as_json():
     """
         ``pods.pods_create_definition(project_id, body)`` hits
         ``POST /projects/{project_id}/pod-definitions`` with the request model
-        serialised as the JSON body, expects 201 and returns the reply payload.
+        serialised as the JSON body, expects 201 and returns the reply parsed
+        into ``Poddefinition``.
     """
     session = FakeSession([(201, _pod_definition(), None)])
     client = _make_client(session)
@@ -168,7 +183,7 @@ def test_pods_create_definition_posts_the_request_model_as_json():
     call = session.assert_call(0, "POST", "/projects/{project_id}/pod-definitions", project_id="proj-1")
     testbase.assert_equal(call.body, {"name": "edge-rack", "description": "two hosts"})
     testbase.assert_equal(call.headers["Content-Type"], "application/json")
-    testbase.assert_equal(result, _pod_definition())
+    testbase.assert_equal(result, Poddefinition.from_dict(_pod_definition()))
     return
 
 
@@ -297,7 +312,7 @@ def test_flags_get_by_key_hits_the_flag_path_and_parses_the_model():
 def test_flags_create_posts_the_request_model_and_expects_201():
     """
         ``flags.flags_create(body)`` hits ``POST /flags`` with the create request
-        as JSON, accepts 201 and returns the reply payload.
+        as JSON, accepts 201 and returns the reply parsed into ``Featureflag``.
     """
     session = FakeSession([(201, _feature_flag(), None)])
     client = _make_client(session)
@@ -306,7 +321,7 @@ def test_flags_create_posts_the_request_model_and_expects_201():
 
     call = session.assert_call(0, "POST", "/flags")
     testbase.assert_equal(call.body, {"flag_key": "dark-mode", "enabled": True})
-    testbase.assert_equal(result, _feature_flag())
+    testbase.assert_equal(result, Featureflag.from_dict(_feature_flag()))
     return
 
 
@@ -350,7 +365,8 @@ def test_rbac_list_bindings_omits_absent_filters_from_the_query():
 def test_rbac_create_binding_posts_the_request_model_and_expects_201():
     """
         ``rbac.rbac_create_binding(body)`` hits ``POST /rbac/bindings`` with the
-        binding request as JSON, including an explicit ``null`` project scope.
+        binding request as JSON, accepts 201 and returns the reply, including an
+        explicit ``null`` project scope, parsed into ``Rbacrolebinding``.
     """
     reply = {"binding_id": "b-1", "user_id": "u-1", "role_name": "admin", "project_id": None}
     session = FakeSession([(201, reply, None)])
@@ -360,7 +376,7 @@ def test_rbac_create_binding_posts_the_request_model_and_expects_201():
 
     call = session.assert_call(0, "POST", "/rbac/bindings")
     testbase.assert_equal(call.body, {"user_id": "u-1", "role_name": "admin"})
-    testbase.assert_equal(result, reply)
+    testbase.assert_equal(result, Rbacrolebinding.from_dict(reply))
     return
 
 
@@ -558,4 +574,65 @@ def test_authenticate_with_plain_credential_adds_no_auth_headers():
     testbase.assert_true("Authorization" not in session.headers)
     testbase.assert_true(session.cert is None)
     testbase.assert_equal(session.verify, client._verify_certificate)
+    return
+
+
+def test_myt452_authenticate_with_username_password_credential_raises_configuration_error():
+    """
+        MYT-452: the REST API has no password login, so a credential carrying
+        only a ``username`` / ``password`` pair is refused with a
+        ``ConfigurationError`` naming the supported credentials, instead of a
+        session that sends every call unauthenticated.
+    """
+    credential = BasicCredential(identifier="basic-login", categories=["basic"], username="operator", password="not-used")
+    client = PychestrateRestClient(host=HOST, credential=credential)
+
+    error: Optional[BaseException] = None
+    try:
+        client.authenticate()
+    except ConfigurationError as cferr:
+        error = cferr
+
+    testbase.assert_true(error is not None)
+    message = str(error)
+    testbase.assert_true("basic-login" in message)
+    testbase.assert_true("api_key" in message)
+    testbase.assert_true("client_cert" in message)
+    testbase.assert_true("not-used" not in message)
+    testbase.assert_true(client._session is None)
+    return
+
+
+def test_myt452_username_password_credential_is_refused_before_a_generated_call_is_sent():
+    """
+        MYT-452: the first generated call authenticates, so the
+        ``ConfigurationError`` reaches the caller and nothing is sent.
+    """
+    credential = BasicCredential(identifier="basic-login", categories=["basic"], username="operator", password="not-used")
+    client = PychestrateRestClient(host=HOST, credential=credential)
+
+    error: Optional[BaseException] = None
+    try:
+        client.flags.flags_list()
+    except ConfigurationError as cferr:
+        error = cferr
+
+    testbase.assert_true(error is not None)
+    testbase.assert_true(client._session is None)
+    return
+
+
+def test_myt452_username_password_next_to_an_api_key_still_authenticates_with_the_api_key():
+    """
+        MYT-452 guard: a credential that also carries a usable scheme attribute is
+        not refused for having a ``username`` / ``password`` pair.
+    """
+    credential = _PasswordAndApiKeyCredential(username="operator", password="not-used", api_key="key-123")
+    client = PychestrateRestClient(host=HOST, credential=credential)
+
+    client.authenticate()
+
+    session = client._session
+    testbase.assert_equal(session.headers["X-Pychestrate-Api-Key"], "key-123")
+    testbase.assert_true("Authorization" not in session.headers)
     return

@@ -20,8 +20,10 @@ Highlights
   REST surface.
 - ``PychestrateRestClientGenerator`` under ``pychestrate/generation/`` to
   regenerate schema and group modules from the OpenAPI specification.
-- Authentication via cookie session, API key header, and mTLS material — wired
-  through ``codecraftai-credentials``.
+- Authentication via API key header, bearer token, and mTLS material — wired
+  through ``codecraftai-credentials``. The REST API has no password login (the
+  session cookie is issued by the HTML login form), so a credential carrying
+  only a username and password raises ``ConfigurationError``.
 
 Source of Truth
 ===============

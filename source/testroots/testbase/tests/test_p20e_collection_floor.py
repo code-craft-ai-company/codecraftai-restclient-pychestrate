@@ -24,7 +24,7 @@ GATE_INCLUDE = "testbase.tests"
 
 # The count reached by the test-coverage roadmap (Phase 2c plus this floor).
 # Raise it when tests are added; never lower it without a reason in the commit.
-COLLECTED_FLOOR = 39
+COLLECTED_FLOOR = 49
 
 
 def test_gate_collects_at_least_the_roadmap_floor():

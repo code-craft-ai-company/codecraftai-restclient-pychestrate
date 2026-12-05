@@ -23,6 +23,10 @@ from requests.utils import requote_uri
 # A canned reply: (status code, JSON payload or None, response headers or None).
 CannedResponse = Tuple[int, Any, Optional[Dict[str, str]]]
 
+# The path of the spec's server URL ('https://{host}/api/v1').  Every operation path is served below it,
+# so the path that goes on the wire is this prefix followed by the OpenAPI path template.
+SERVER_BASE_PATH = "/api/v1"
+
 
 @dataclass
 class RecordedCall:
@@ -62,6 +66,9 @@ class FakeSession:
 
             session.assert_call(0, "GET", "/projects/{project_id}/pod-definitions/{pod_id}",
                                 project_id="proj-1", pod_id="pod-1")
+
+        The template is the OpenAPI path; the assertion expects it below
+        :data:`SERVER_BASE_PATH`, as the client sends it.
     """
 
     def __init__(self, responses: Sequence[CannedResponse]):
@@ -134,7 +141,7 @@ class FakeSession:
         """
             Asserts that the recorded call at ``index`` used ``method`` against the
             path obtained by filling the generator's leaf ``template`` with
-            ``path_params``.
+            ``path_params``, below the server base path :data:`SERVER_BASE_PATH`.
 
             :param index: Position of the call in :attr:`calls`.
             :param method: The expected HTTP method, upper case.
@@ -188,7 +195,9 @@ def assert_call_hits(call: RecordedCall, method: str, template: str, **path_para
         Asserts that a recorded call used ``method`` on the path obtained by filling
         ``template`` with ``path_params``, so a test reads as "calling
         ``pods.pods_get_definition(project_id, pod_id)`` hits
-        ``GET /projects/{project_id}/pod-definitions/{pod_id}``".
+        ``GET /projects/{project_id}/pod-definitions/{pod_id}``".  The template is
+        the OpenAPI path; on the wire it sits below the spec's server base path
+        :data:`SERVER_BASE_PATH`, which the expected path is prefixed with.
 
         The expected path is re-quoted the way ``requests`` quotes URLs so values
         with characters outside the unreserved set compare correctly.
@@ -198,7 +207,7 @@ def assert_call_hits(call: RecordedCall, method: str, template: str, **path_para
         :param template: The leaf template with ``{name}`` placeholders.
         :param path_params: Values for the placeholders.
     """
-    expected_path = requote_uri(template.format(**path_params))
+    expected_path = requote_uri(SERVER_BASE_PATH + template.format(**path_params))
 
     if call.method != method or call.path != expected_path:
         errmsg = (
