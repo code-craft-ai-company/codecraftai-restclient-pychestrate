@@ -51,6 +51,10 @@ keys, and pod-agent mTLS all work through one client.
 6. THE SYSTEM SHALL build the session in `PychestrateRestClientBase.authenticate`
    and SHALL NOT perform a login round trip; the `pychestrate_session` cookie
    scheme is established out of band by the HTML login form.
+7. WHEN the credential exposes a `username` and `password` and none of
+   `api_key`, `token` or the `client_cert`/`client_key` pair THE SYSTEM SHALL
+   raise `ConfigurationError` naming the supported credentials. A credential
+   exposing none of these attributes SHALL build an anonymous session.
 
 ### Requirement 2: Cover the Pychestrate API Surface by Tag Group
 

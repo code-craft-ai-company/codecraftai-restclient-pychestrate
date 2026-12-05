@@ -87,9 +87,11 @@ surface.
 ## Generation Scheme
 
 `PychestrateRestClientGenerator` is a thin subclass. It sets
-`REST_CLIENT_BASE_CLASS` and the three module roots, and overrides `generate()`
-for exactly one reason: to write schema modules into `models/` instead of the
-base generator's `schemas/`. The rest of the pipeline is inherited unchanged.
+`REST_CLIENT_BASE_CLASS` and the three module roots, sets `SCHEMAS_DIRNAME =
+"models"` to write schema modules into `models/` instead of the base
+generator's `schemas/`, and marks `artifact_path` multi-segment
+(`MULTI_SEGMENT_PARAMETER_NAMES`), so it is percent-encoded per segment. The
+rest of the pipeline, `generate()` included, is inherited unchanged.
 
 **Grouping.** Each operation's first `tags` entry becomes its group; the module
 file is the tag with underscores stripped, the class is the pascal-cased tag

@@ -1,7 +1,7 @@
 """
     .. module:: pychestraterestclientbase
     :platform: Darwin, Linux, Unix, Windows
-    :synopsis: Pychestrate REST client base providing cookie session, API key, and mTLS auth.
+    :synopsis: Pychestrate REST client base providing API key, bearer token, and mTLS auth.
 
     .. moduleauthor:: Myron Walker <myron.walker@gmail.com>
 """
@@ -14,6 +14,8 @@ from typing import Any, Dict, List, Optional, Union
 from requests import Response, Session
 
 from ccai.credentials.basecredential import BaseCredential
+
+from ccai.errors.exceptions import ConfigurationError
 
 from ccai.interfaces.schemaobject import SchemaObject
 
@@ -29,13 +31,15 @@ class PychestrateRestClientBase(RestClientBase):
         The Pychestrate REST API supports three security schemes declared in the
         OpenAPI specification:
 
-        * ``pychestrate_session`` -- cookie-based session (set-cookie returned by
-          the ``/auth/login`` endpoint).
+        * ``pychestrate_session`` -- cookie-based session.  The cookie is issued by
+          the HTML login form, which is outside the REST surface (the API has no
+          login endpoint), so this client cannot establish it.
         * ``pychestrate_api_key`` -- ``X-Pychestrate-Api-Key`` header.
         * ``pychestrate_mtls`` -- mutual TLS client certificate + key material.
 
         The active scheme is selected based on the attributes carried by the
-        ``BaseCredential`` instance supplied at construction time.
+        ``BaseCredential`` instance supplied at construction time (see
+        :meth:`authenticate`).
     """
 
     def __init__(self, host: str, credential: BaseCredential, port: Optional[int] = None,
@@ -64,14 +68,20 @@ class PychestrateRestClientBase(RestClientBase):
         """
             Authenticate with the Pychestrate service using the provided credential.
 
-            The credential type drives the auth scheme selection:
+            The attributes the credential carries drive the auth scheme selection.  No
+            login request is made; the session is only built here.
 
             * an ``api_key`` attribute selects the ``X-Pychestrate-Api-Key`` scheme.
+            * a ``token`` attribute (and no ``api_key``) is sent as a bearer token.
             * ``client_cert`` / ``client_key`` attributes select the mTLS scheme.
-            * a ``username`` / ``password`` pair will POST to ``/auth/login`` to
-              acquire a session cookie (handled lazily on first call by the caller).
+            * a credential carrying none of these attributes makes anonymous calls
+              (for example a signature-authenticated upload).
+            * a ``username`` / ``password`` pair cannot be used: the REST API has no
+              password login, so a credential that carries one and none of the
+              attributes above is refused instead of being sent anonymously.
 
-            :raises: RuntimeError if the credential type is not supported.
+            :raises: ConfigurationError if the credential carries a ``username`` and
+                     ``password`` and nothing this client can authenticate with.
         """
         credential = self._credential
 
@@ -84,8 +94,26 @@ class PychestrateRestClientBase(RestClientBase):
 
         client_cert = getattr(credential, "client_cert", None)
         client_key = getattr(credential, "client_key", None)
-        if client_cert is not None and client_key is not None:
+        has_client_certificate = client_cert is not None and client_key is not None
+        if has_client_certificate:
             session.cert = (client_cert, client_key)
+
+        has_auth_headers = auth_headers is not None and len(auth_headers) > 0
+        if not has_auth_headers and not has_client_certificate:
+            username = getattr(credential, "username", None)
+            password = getattr(credential, "password", None)
+            if username is not None and password is not None:
+                credential_name = type(credential).__name__
+                credential_id = getattr(credential, "identifier", None)
+                errmsg = (
+                    f"The Pychestrate REST client cannot authenticate with the credential '{credential_id}' "
+                    f"({credential_name}): it carries a username and password, and the Pychestrate REST API "
+                    "has no password login (the session cookie is issued by the HTML login form, outside the "
+                    "REST surface). Supported credentials expose 'api_key' (X-Pychestrate-Api-Key header), "
+                    "'token' (bearer token) or 'client_cert' and 'client_key' (mutual TLS); a credential "
+                    "carrying none of these and no username/password makes anonymous calls."
+                )
+                raise ConfigurationError(errmsg)
 
         self._session = session
         return
@@ -93,7 +121,7 @@ class PychestrateRestClientBase(RestClientBase):
     def perform_call(self, *, leaf: str, method: str, params: Union[Dict[str, str], None],
                      body: Union[Dict[str, Any], SchemaObject, None], exp_status: Union[int, List[int]],
                      headers: Optional[Dict[str, str]] = None, context_msg: Optional[str] = None,
-                     aspects: Union[AspectsRest, None]) -> Response:
+                     aspects: Union[AspectsRest, None], **send_options: Any) -> Response:
         """
             Perform a REST call, serializing a :class:`SchemaObject` request body
             into its dictionary form first.
@@ -113,6 +141,10 @@ class PychestrateRestClientBase(RestClientBase):
             :param headers: Optional request headers.
             :param context_msg: Optional context message for logging.
             :param aspects: Aspects controlling call behavior.
+            :param send_options: Further keyword-only send options of
+                                 :meth:`RestClientBase.perform_call` (``data``,
+                                 ``allow_redirects``, ``stream``), forwarded unchanged.
+                                 Generated raw-body uploads and event-stream calls use them.
 
             :returns: The :class:`Response` object for the call.
         """
@@ -121,7 +153,7 @@ class PychestrateRestClientBase(RestClientBase):
 
         resp = super().perform_call(leaf=leaf, method=method, params=params, body=body,
                                     exp_status=exp_status, headers=headers,
-                                    context_msg=context_msg, aspects=aspects)
+                                    context_msg=context_msg, aspects=aspects, **send_options)
         return resp
 
     def _build_auth_headers(self, credential: BaseCredential) -> Dict[str, str]:

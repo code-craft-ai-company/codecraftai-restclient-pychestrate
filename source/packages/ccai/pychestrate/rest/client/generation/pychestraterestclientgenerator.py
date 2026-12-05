@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import os
 
-from pathlib import Path
-
 from ccai.restclient.base.restclientgenerator import RestClientGenerator
 
 from ccai.pychestrate.rest.client.pychestraterestclientbase import PychestrateRestClientBase
@@ -34,33 +32,12 @@ class PychestrateRestClientGenerator(RestClientGenerator):
     SCHEMA_MODULE_ROOT = "ccai.pychestrate.rest.client.models"
     GROUP_MODULE_ROOT = "ccai.pychestrate.rest.client.groups"
 
-    def generate(self):
-        """
-            Generate all client, group, and schema modules.
+    # Schema modules are written to 'models/' instead of the base generator's 'schemas/'.
+    SCHEMAS_DIRNAME = "models"
 
-            Mirrors the parent generator but writes schemas into a
-            ``models/`` directory instead of ``schemas/``.
-        """
-        clients_root = self._clients_root
-        groups_dir = clients_root / "groups"
-        schemas_dir = clients_root / "models"
-
-        for directory in (groups_dir, schemas_dir):
-            directory.mkdir(parents=True, exist_ok=True)
-
-        self._generate_schema_modules(schemas_dir)
-
-        sorted_groups = sorted(self._groups.keys())
-
-        for group in sorted_groups:
-            ops = sorted(self._groups[group], key=lambda o: self._safe_snake(o.method_name))
-            self._generate_group_module(group, ops, groups_dir)
-
-        self._generate_client_module(sorted_groups, clients_root)
-        self._write_simple_init(groups_dir)
-        self._write_schemas_init(schemas_dir)
-        self._write_simple_init(clients_root)
-        return
+    # The artifact path is a '/'-separated path inside the run's artifact tree.  It is percent-encoded
+    # per segment, and '.' / '..' segments are rejected; every other path parameter is one segment.
+    MULTI_SEGMENT_PARAMETER_NAMES = ("artifact_path",)
 
 
 def pychestrate_rest_client_generator_main():

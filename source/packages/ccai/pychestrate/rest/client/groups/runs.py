@@ -21,15 +21,15 @@ class RunsApiGroup(RestApiGroup):
         if aspects is None:
             aspects = client.aspects
 
-        header_params = client.headers
+        header_params = dict(client.headers)
         if headers is not None:
-            header_params = headers
+            header_params = dict(headers)
 
         leaf_template = "/runs/{run_id}"
         path_params = {
             'run_id': run_id,
         }
-        call_leaf = leaf_template.format(**path_params)
+        call_leaf = self.format_leaf(leaf_template, path_params=path_params)
 
         query_params = None
 
@@ -47,12 +47,14 @@ class RunsApiGroup(RestApiGroup):
             context_msg=None,
             aspects=aspects,
         )
-        if resp.status_code in (204, 205) or (resp.status_code == 202 and len(resp.content) == 0):
-            rtnobj = None
+        if len(resp.content) == 0:
+            rtnval = None
+        elif self._is_raw_response(resp):
+            rtnval = self._read_raw_body(resp)
         else:
             raw_data = resp.json()
-            rtnobj = Run.from_dict(raw_data)
-        return rtnobj
+            rtnval = Run.from_dict(raw_data)
+        return rtnval
 
     def runs_list(self, *, project_id: Optional[str] = None, pod_id: Optional[str] = None, state: Optional[str] = None, page: Optional[int] = 1, per_page: Optional[int] = 50, exp_status: Optional[List[int]] = None, headers: Optional[Dict[str, str]] = None, aspects: Optional[AspectsRest] = None) -> Runpage:
         """
@@ -62,9 +64,9 @@ class RunsApiGroup(RestApiGroup):
         if aspects is None:
             aspects = client.aspects
 
-        header_params = client.headers
+        header_params = dict(client.headers)
         if headers is not None:
-            header_params = headers
+            header_params = dict(headers)
 
         call_leaf = "/runs"
 
@@ -94,12 +96,14 @@ class RunsApiGroup(RestApiGroup):
             context_msg=None,
             aspects=aspects,
         )
-        if resp.status_code in (204, 205) or (resp.status_code == 202 and len(resp.content) == 0):
-            rtnobj = None
+        if len(resp.content) == 0:
+            rtnval = None
+        elif self._is_raw_response(resp):
+            rtnval = self._read_raw_body(resp)
         else:
             raw_data = resp.json()
-            rtnobj = Runpage.from_dict(raw_data)
-        return rtnobj
+            rtnval = Runpage.from_dict(raw_data)
+        return rtnval
 
     def runs_subscribe_events(self, run_id: str, *, exp_status: Optional[List[int]] = None, headers: Optional[Dict[str, str]] = None, aspects: Optional[AspectsRest] = None) -> Any:
         """
@@ -114,23 +118,26 @@ JSON document conforming to the `RunEvent` schema; the SSE
 Clients should send `Accept: text/event-stream` and reconnect
 with `Last-Event-ID` to resume from a known sequence number.
 
+            
+            :returns: The open event stream (see RestApiGroup._open_event_stream).
         """
         client = self.client
         if aspects is None:
             aspects = client.aspects
 
-        header_params = client.headers
+        header_params = dict(client.headers)
         if headers is not None:
-            header_params = headers
+            header_params = dict(headers)
 
         leaf_template = "/runs/{run_id}/events"
         path_params = {
             'run_id': run_id,
         }
-        call_leaf = leaf_template.format(**path_params)
+        call_leaf = self.format_leaf(leaf_template, path_params=path_params)
 
         query_params = None
 
+        header_params['Accept'] = 'text/event-stream'
 
         if exp_status is None:
             exp_status = [200]
@@ -144,9 +151,7 @@ with `Last-Event-ID` to resume from a known sequence number.
             headers=header_params if header_params else None,
             context_msg=None,
             aspects=aspects,
+            stream=True,
         )
-        if resp.status_code in (204, 205) or (resp.status_code == 202 and len(resp.content) == 0):
-            rtnval = None
-        else:
-            rtnval = resp.json()
+        rtnval = self._open_event_stream(resp)
         return rtnval
